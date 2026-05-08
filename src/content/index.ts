@@ -18,6 +18,7 @@ export class ContentController {
   private readonly sendMessage: RuntimeSender;
   private readonly listeners: Array<() => void> = [];
   private updateHandle = 0;
+  private lastInteractedTarget: EventTarget | null = null;
 
   constructor(overlay = new CerberusOverlay(), sendMessage = createRuntimeSender()) {
     this.overlay = overlay;
@@ -29,7 +30,17 @@ export class ContentController {
       return;
     }
 
-    this.listen(document, 'focusin', () => this.scheduleUpdate(), true);
+    // Track the actual element user interacted with
+    this.listen(document, 'focusin', (e) => {
+      this.lastInteractedTarget = (e as FocusEvent).target;
+      this.scheduleUpdate();
+    }, true);
+    
+    this.listen(document, 'click', (e) => {
+      this.lastInteractedTarget = (e as MouseEvent).target;
+      this.scheduleUpdate();
+    }, true);
+    
     this.listen(document, 'keyup', () => this.scheduleUpdate(), true);
     this.listen(document, 'mouseup', () => this.scheduleUpdate(), true);
     this.listen(document, 'selectionchange', () => this.scheduleUpdate());
@@ -49,7 +60,9 @@ export class ContentController {
   }
 
   refresh(): void {
-    const editor = getActiveEditor(document.activeElement);
+    // Try the last interacted target first, then fall back to activeElement
+    const target = this.lastInteractedTarget ?? document.activeElement;
+    const editor = getActiveEditor(target);
     const geometry = editor?.getSelectionGeometry();
 
     if (!editor || !geometry) {

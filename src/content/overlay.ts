@@ -125,8 +125,9 @@ export class CerberusOverlay {
   }
 
   private positionNear(rect: DOMRect): void {
-    const topCandidate = rect.bottom + VIEWPORT_PADDING;
-    const leftCandidate = rect.right - 34;
+    // Position at top-right corner of the editor for better visibility
+    const topCandidate = rect.top + VIEWPORT_PADDING;
+    const leftCandidate = rect.right - 34 - VIEWPORT_PADDING;
     const top = Math.min(Math.max(topCandidate, VIEWPORT_PADDING), window.innerHeight - 42);
     const left = Math.min(Math.max(leftCandidate, VIEWPORT_PADDING), window.innerWidth - 42);
 
