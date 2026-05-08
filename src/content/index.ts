@@ -12,6 +12,11 @@ function createRuntimeSender(): RuntimeSender {
   return (message: unknown) => chrome.runtime.sendMessage(message) as Promise<TransformResponse>;
 }
 
+function isInsideOverlay(overlay: CerberusOverlay, node: Node | null | EventTarget | undefined): boolean {
+  if (!(node instanceof Node)) return false;
+  return overlay.host.contains(node) || Boolean(overlay.host.shadowRoot?.contains(node));
+}
+
 export class ContentController {
   private activeEditor: EditorAdapter | null = null;
   private readonly overlay: CerberusOverlay;
@@ -30,23 +35,30 @@ export class ContentController {
       return;
     }
 
-    // Track the actual element user interacted with
     this.listen(document, 'focusin', (e) => {
-      this.lastInteractedTarget = (e as FocusEvent).target;
+      const target = (e as FocusEvent).target;
+      if (isInsideOverlay(this.overlay, target)) return;
+      this.lastInteractedTarget = target;
       this.scheduleUpdate();
     }, true);
-    
+
     this.listen(document, 'click', (e) => {
+      if (isInsideOverlay(this.overlay, (e as MouseEvent).target)) return;
       this.lastInteractedTarget = (e as MouseEvent).target;
       this.scheduleUpdate();
     }, true);
-    
+
+    this.listen(document, 'focusout', (e) => {
+      const related = (e as FocusEvent).relatedTarget;
+      if (isInsideOverlay(this.overlay, related)) return;
+      this.scheduleUpdate();
+    }, true);
+
     this.listen(document, 'keyup', () => this.scheduleUpdate(), true);
     this.listen(document, 'mouseup', () => this.scheduleUpdate(), true);
     this.listen(document, 'selectionchange', () => this.scheduleUpdate());
     this.listen(window, 'scroll', () => this.scheduleUpdate(), true);
     this.listen(window, 'resize', () => this.scheduleUpdate());
-    this.listen(document, 'focusout', () => this.scheduleUpdate(), true);
     this.scheduleUpdate();
   }
 
@@ -60,8 +72,12 @@ export class ContentController {
   }
 
   refresh(): void {
-    // Try the last interacted target first, then fall back to activeElement
-    const target = this.lastInteractedTarget ?? document.activeElement;
+    const activeElement = document.activeElement;
+    if (isInsideOverlay(this.overlay, activeElement)) {
+      return;
+    }
+
+    const target = this.lastInteractedTarget ?? activeElement;
     const editor = getActiveEditor(target);
     const geometry = editor?.getSelectionGeometry();
 

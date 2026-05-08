@@ -7,6 +7,10 @@ class OverlayDouble {
   busy = false;
   error = '';
   activate: (() => void) | null = null;
+  host = {
+    contains: () => false,
+    shadowRoot: null
+  };
 
   show(options: { onActivate: () => void }): void {
     this.visible = true;
