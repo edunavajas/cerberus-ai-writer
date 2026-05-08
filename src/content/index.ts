@@ -1,5 +1,5 @@
 import { TRANSFORM_TEXT, type TransformResponse } from '../shared/types';
-import { getActiveEditorWithSelection, type EditorAdapter } from './editor-adapters';
+import { getActiveEditor, type EditorAdapter } from './editor-adapters';
 import { CerberusOverlay } from './overlay';
 
 type RuntimeSender = (message: unknown) => Promise<TransformResponse>;
@@ -49,7 +49,7 @@ export class ContentController {
   }
 
   refresh(): void {
-    const editor = getActiveEditorWithSelection(document.activeElement);
+    const editor = getActiveEditor(document.activeElement);
     const geometry = editor?.getSelectionGeometry();
 
     if (!editor || !geometry) {
@@ -68,10 +68,18 @@ export class ContentController {
   }
 
   private async transformActiveSelection(): Promise<void> {
-    const editor = this.activeEditor ?? getActiveEditorWithSelection(document.activeElement);
-    const text = editor?.getSelectedText();
+    const editor = this.activeEditor ?? getActiveEditor(document.activeElement);
 
-    if (!editor || !text?.trim()) {
+    if (!editor) {
+      this.overlay.hide();
+      return;
+    }
+
+    const selectedText = editor.getSelectedText();
+    const hasSelection = selectedText.trim().length > 0;
+    const text = hasSelection ? selectedText : editor.getAllText();
+
+    if (!text.trim()) {
       this.overlay.hide();
       return;
     }
@@ -85,12 +93,17 @@ export class ContentController {
         text,
         context: {
           origin: window.location.origin,
-          fieldKind: editor.kind
+          fieldKind: editor.kind,
+          mode: hasSelection ? 'selection' : 'all'
         }
       });
 
       if (response.ok) {
-        editor.replaceSelection(response.text);
+        if (hasSelection) {
+          editor.replaceSelection(response.text);
+        } else {
+          editor.replaceAll(response.text);
+        }
         this.overlay.hide();
         return;
       }

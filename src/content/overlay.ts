@@ -45,7 +45,33 @@ export class CerberusOverlay {
           .status:empty { display: none; }
         </style>
         <span class="wrap">
-          <button type="button" aria-label="Rewrite selection with Cerberus" title="Rewrite with Cerberus">🐺</button>
+          <button type="button" aria-label="Rewrite with Cerberus" title="Rewrite with Cerberus">
+            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;margin:auto;">
+              <!-- Pixel-art Cerberus: three-headed dog -->
+              <rect x="9" y="2" width="4" height="3" fill="#c084fc"/>
+              <rect x="5" y="3" width="3" height="3" fill="#c084fc"/>
+              <rect x="14" y="3" width="3" height="3" fill="#c084fc"/>
+              <rect x="9" y="5" width="4" height="2" fill="#a855f7"/>
+              <rect x="5" y="6" width="3" height="2" fill="#a855f7"/>
+              <rect x="14" y="6" width="3" height="2" fill="#a855f7"/>
+              <rect x="7" y="8" width="8" height="4" fill="#7e22ce"/>
+              <rect x="6" y="9" width="2" height="2" fill="#a855f7"/>
+              <rect x="14" y="9" width="2" height="2" fill="#a855f7"/>
+              <rect x="8" y="12" width="6" height="3" fill="#581c87"/>
+              <rect x="7" y="13" width="2" height="2" fill="#7e22ce"/>
+              <rect x="13" y="13" width="2" height="2" fill="#7e22ce"/>
+              <rect x="9" y="15" width="4" height="2" fill="#3b0764"/>
+              <rect x="8" y="16" width="2" height="2" fill="#581c87"/>
+              <rect x="12" y="16" width="2" height="2" fill="#581c87"/>
+              <!-- Eyes -->
+              <rect x="6" y="4" width="1" height="1" fill="#fef08a"/>
+              <rect x="7" y="4" width="1" height="1" fill="#fef08a"/>
+              <rect x="10" y="3" width="1" height="1" fill="#fef08a"/>
+              <rect x="11" y="3" width="1" height="1" fill="#fef08a"/>
+              <rect x="15" y="4" width="1" height="1" fill="#fef08a"/>
+              <rect x="16" y="4" width="1" height="1" fill="#fef08a"/>
+            </svg>
+          </button>
           <span class="status" role="status" aria-live="polite"></span>
         </span>
       `;

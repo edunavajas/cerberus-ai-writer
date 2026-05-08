@@ -10,8 +10,10 @@ export interface EditorAdapter {
   readonly element: HTMLElement;
   readonly kind: EditableFieldKind;
   getSelectedText(): string;
+  getAllText(): string;
   getSelectionGeometry(): SelectionGeometry | null;
   replaceSelection(nextText: string): void;
+  replaceAll(nextText: string): void;
 }
 
 function dispatchEditorEvents(element: HTMLElement): void {
@@ -69,11 +71,11 @@ class TextControlAdapter implements EditorAdapter {
     return this.element.value.slice(selection.start, selection.end);
   }
 
-  getSelectionGeometry(): SelectionGeometry | null {
-    if (!getTextControlSelection(this.element)) {
-      return null;
-    }
+  getAllText(): string {
+    return this.element.value;
+  }
 
+  getSelectionGeometry(): SelectionGeometry | null {
     return { rect: textControlRect(this.element) };
   }
 
@@ -84,6 +86,11 @@ class TextControlAdapter implements EditorAdapter {
     }
 
     this.element.setRangeText(nextText, selection.start, selection.end, 'end');
+    dispatchEditorEvents(this.element);
+  }
+
+  replaceAll(nextText: string): void {
+    this.element.value = nextText;
     dispatchEditorEvents(this.element);
   }
 }
@@ -124,15 +131,19 @@ class ContentEditableAdapter implements EditorAdapter {
     return selection.toString();
   }
 
+  getAllText(): string {
+    return this.element.innerText || this.element.textContent || '';
+  }
+
   getSelectionGeometry(): SelectionGeometry | null {
     const selection = window.getSelection();
-    if (!selection || !selectionBelongsTo(this.element, selection)) {
-      return null;
+    if (selection && selectionBelongsTo(this.element, selection)) {
+      const range = selection.getRangeAt(0);
+      const rect = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : this.element.getBoundingClientRect();
+      return { rect: rect.width || rect.height ? rect : this.element.getBoundingClientRect() };
     }
 
-    const range = selection.getRangeAt(0);
-    const rect = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : this.element.getBoundingClientRect();
-    return { rect: rect.width || rect.height ? rect : this.element.getBoundingClientRect() };
+    return { rect: this.element.getBoundingClientRect() };
   }
 
   replaceSelection(nextText: string): void {
@@ -151,6 +162,11 @@ class ContentEditableAdapter implements EditorAdapter {
     selection.removeAllRanges();
     selection.addRange(range);
 
+    dispatchEditorEvents(this.element);
+  }
+
+  replaceAll(nextText: string): void {
+    this.element.innerText = nextText;
     dispatchEditorEvents(this.element);
   }
 }
@@ -179,4 +195,8 @@ export function getActiveEditorWithSelection(target: EventTarget | null = docume
   }
 
   return adapter;
+}
+
+export function getActiveEditor(target: EventTarget | null = document.activeElement): EditorAdapter | null {
+  return createEditorAdapter(target);
 }

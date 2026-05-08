@@ -52,9 +52,33 @@ describe('ContentController', () => {
     expect(sendMessage).toHaveBeenCalledWith({
       type: 'TRANSFORM_TEXT',
       text: 'improve',
-      context: { origin: window.location.origin, fieldKind: 'textarea' }
+      context: { origin: window.location.origin, fieldKind: 'textarea', mode: 'selection' }
     });
     expect(textarea.value).toBe('please polish this sentence');
+    expect(overlay.visible).toBe(false);
+  });
+
+  it('sends all text when no selection exists and replaces everything', async () => {
+    const input = document.createElement('input');
+    input.value = 'rewrite everything';
+    document.body.append(input);
+    input.focus();
+    // No selection range set => no selection
+
+    const overlay = new OverlayDouble();
+    const sendMessage = vi.fn<(_: unknown) => Promise<TransformResponse>>().mockResolvedValue({ ok: true, text: 'completely rewritten' });
+    const controller = new ContentController(overlay as never, sendMessage);
+
+    controller.refresh();
+    overlay.activate?.();
+    await Promise.resolve();
+
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: 'TRANSFORM_TEXT',
+      text: 'rewrite everything',
+      context: { origin: window.location.origin, fieldKind: 'input', mode: 'all' }
+    });
+    expect(input.value).toBe('completely rewritten');
     expect(overlay.visible).toBe(false);
   });
 
