@@ -1,7 +1,7 @@
 import preact from '@preact/preset-vite';
 import { copyFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { defineConfig, type Plugin } from 'vite';
+import { build as viteBuild, defineConfig, type Plugin } from 'vite';
 
 function copyExtensionAssets(): Plugin {
   return {
@@ -22,18 +22,46 @@ function copyExtensionAssets(): Plugin {
   };
 }
 
+function buildClassicContentScript(): Plugin {
+  return {
+    name: 'build-classic-content-script',
+    apply: 'build',
+    async closeBundle() {
+      await viteBuild({
+        configFile: false,
+        publicDir: false,
+        plugins: [copyExtensionAssets()],
+        build: {
+          emptyOutDir: false,
+          outDir: 'dist',
+          rollupOptions: {
+            input: resolve(__dirname, 'src/content/index.ts'),
+            output: {
+              format: 'iife',
+              name: 'CerberusContentScript',
+              inlineDynamicImports: true,
+              entryFileNames: 'src/content.js',
+              assetFileNames: 'assets/[name]-[hash][extname]'
+            }
+          }
+        }
+      });
+    }
+  };
+}
+
 export default defineConfig({
-  plugins: [preact(), copyExtensionAssets()],
+  plugins: [preact(), buildClassicContentScript()],
   build: {
     emptyOutDir: true,
     outDir: 'dist',
     rollupOptions: {
       input: {
         serviceWorker: resolve(__dirname, 'src/background/service-worker.ts'),
-        content: resolve(__dirname, 'src/content/index.ts'),
         options: resolve(__dirname, 'src/options/index.html')
       },
       output: {
+        format: 'es',
         entryFileNames: 'src/[name].js',
         chunkFileNames: 'src/chunks/[name]-[hash].js',
         assetFileNames: 'assets/[name]-[hash][extname]'

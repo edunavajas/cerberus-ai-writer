@@ -1,4 +1,5 @@
 import type { ProviderErrorCode, ProviderSettings, TransformContext } from '../shared/types';
+import { debugError, debugLog } from '../shared/debug';
 
 interface ChatCompletionResponse {
   choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
@@ -58,9 +59,20 @@ export async function transformTextWithProvider(
 ): Promise<string> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), settings.timeoutMs);
+  const requestUrl = chatCompletionsUrl(settings.providerUrl);
+  const startedAt = Date.now();
 
   try {
-    const response = await fetchImpl(chatCompletionsUrl(settings.providerUrl), {
+    debugLog('Outbound AI request started.', {
+      url: requestUrl,
+      model: settings.model,
+      timeoutMs: settings.timeoutMs,
+      origin: context?.origin ?? null,
+      fieldKind: context?.fieldKind ?? null,
+      textLength: text.length
+    });
+
+    const response = await fetchImpl(requestUrl, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -80,8 +92,20 @@ export async function transformTextWithProvider(
       signal: controller.signal
     });
 
-    return await parseProviderResponse(response);
+    const transformed = await parseProviderResponse(response);
+    debugLog('Outbound AI request completed.', {
+      url: requestUrl,
+      status: response.status,
+      durationMs: Date.now() - startedAt,
+      responseLength: transformed.length
+    });
+    return transformed;
   } catch (error) {
+    debugError('Outbound AI request failed.', {
+      url: requestUrl,
+      durationMs: Date.now() - startedAt,
+      error: error instanceof Error ? { name: error.name, message: error.message } : String(error)
+    });
     if (error instanceof ProviderRequestError) {
       throw error;
     }

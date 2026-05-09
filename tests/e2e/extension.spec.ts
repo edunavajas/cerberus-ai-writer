@@ -100,6 +100,11 @@ test('loads unpacked extension and rewrites input, textarea, and contenteditable
     const page = await context.newPage();
     await page.goto(origin);
 
+    await expect(page.locator('#cerberus-proof-of-life')).toBeVisible();
+    await expect(page.locator('#cerberus-proof-of-life')).toHaveText('CERBERUS LOADED');
+    await expect(page.locator('html')).toHaveAttribute('data-cerberus-loaded', 'true');
+    await expect.poll(() => page.evaluate(() => (window as Window & { __CERBERUS_LOADED__?: boolean }).__CERBERUS_LOADED__ === true)).toBe(true);
+
     await rewriteSelection(page, '#input', 0, 5);
     await expect(page.locator('#input')).toHaveValue('Polished by Cerberus input text');
 

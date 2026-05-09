@@ -1,5 +1,9 @@
+import { debugLog, debugWarn } from '../shared/debug';
+
 const HOST_ID = 'cerberus-ai-writer-overlay';
 const VIEWPORT_PADDING = 8;
+const BUTTON_WIDTH = 132;
+const BUTTON_HEIGHT = 48;
 
 export interface OverlayShowOptions {
   rect: DOMRect;
@@ -11,6 +15,7 @@ export class CerberusOverlay {
   private readonly button: HTMLButtonElement;
   private readonly status: HTMLSpanElement;
   private onActivate: (() => void) | null = null;
+  private lastShowSignature = '';
 
   constructor(documentRef: Document = document) {
     const existing = documentRef.getElementById(HOST_ID);
@@ -26,52 +31,43 @@ export class CerberusOverlay {
       shadow.innerHTML = `
         <style>
           :host { all: initial; }
-          .wrap { display: inline-flex; align-items: center; gap: 6px; font-family: ui-sans-serif, system-ui, sans-serif; }
+          .wrap { display: inline-flex; align-items: flex-start; gap: 8px; font-family: ui-sans-serif, system-ui, sans-serif; }
           button {
-            width: 34px;
-            height: 34px;
-            border: 2px solid #2b1b46;
-            border-radius: 8px;
-            background: linear-gradient(135deg, #171026, #3a235f);
-            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
-            color: #f5e9ff;
+            min-width: 132px;
+            min-height: 48px;
+            padding: 0 18px;
+            border: 3px solid #13081f;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #f97316, #dc2626);
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
+            color: #ffffff;
             cursor: pointer;
-            font-size: 20px;
+            font-size: 18px;
+            font-weight: 800;
+            letter-spacing: 0.04em;
             line-height: 1;
+            text-transform: none;
           }
-          button:hover, button:focus-visible { outline: 2px solid #bd8cff; outline-offset: 2px; }
+          button:hover, button:focus-visible {
+            outline: 3px solid #fff;
+            outline-offset: 2px;
+            filter: brightness(1.06);
+          }
           button[aria-busy="true"] { cursor: wait; opacity: 0.72; }
-          .status { max-width: 260px; color: #fff; background: #4a1632; border-radius: 6px; padding: 5px 8px; font-size: 12px; }
+          .status {
+            max-width: 280px;
+            color: #fff;
+            background: #4a1632;
+            border: 2px solid #250816;
+            border-radius: 8px;
+            padding: 8px 10px;
+            font-size: 12px;
+            font-weight: 600;
+          }
           .status:empty { display: none; }
         </style>
         <span class="wrap">
-          <button type="button" aria-label="Rewrite with Cerberus" title="Rewrite with Cerberus">
-            <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg" style="display:block;margin:auto;">
-              <!-- Pixel-art Cerberus: three-headed dog -->
-              <rect x="9" y="2" width="4" height="3" fill="#c084fc"/>
-              <rect x="5" y="3" width="3" height="3" fill="#c084fc"/>
-              <rect x="14" y="3" width="3" height="3" fill="#c084fc"/>
-              <rect x="9" y="5" width="4" height="2" fill="#a855f7"/>
-              <rect x="5" y="6" width="3" height="2" fill="#a855f7"/>
-              <rect x="14" y="6" width="3" height="2" fill="#a855f7"/>
-              <rect x="7" y="8" width="8" height="4" fill="#7e22ce"/>
-              <rect x="6" y="9" width="2" height="2" fill="#a855f7"/>
-              <rect x="14" y="9" width="2" height="2" fill="#a855f7"/>
-              <rect x="8" y="12" width="6" height="3" fill="#581c87"/>
-              <rect x="7" y="13" width="2" height="2" fill="#7e22ce"/>
-              <rect x="13" y="13" width="2" height="2" fill="#7e22ce"/>
-              <rect x="9" y="15" width="4" height="2" fill="#3b0764"/>
-              <rect x="8" y="16" width="2" height="2" fill="#581c87"/>
-              <rect x="12" y="16" width="2" height="2" fill="#581c87"/>
-              <!-- Eyes -->
-              <rect x="6" y="4" width="1" height="1" fill="#fef08a"/>
-              <rect x="7" y="4" width="1" height="1" fill="#fef08a"/>
-              <rect x="10" y="3" width="1" height="1" fill="#fef08a"/>
-              <rect x="11" y="3" width="1" height="1" fill="#fef08a"/>
-              <rect x="15" y="4" width="1" height="1" fill="#fef08a"/>
-              <rect x="16" y="4" width="1" height="1" fill="#fef08a"/>
-            </svg>
-          </button>
+          <button type="button" aria-label="Rewrite with Cerberus" title="Rewrite with Cerberus">Cerberus</button>
           <span class="status" role="status" aria-live="polite"></span>
         </span>
       `;
@@ -79,11 +75,14 @@ export class CerberusOverlay {
 
     this.button = this.host.shadowRoot?.querySelector('button') ?? documentRef.createElement('button');
     this.status = this.host.shadowRoot?.querySelector('.status') ?? documentRef.createElement('span');
-    this.button.addEventListener('click', () => this.activate());
+    const preventFocusSteal = (event: Event) => event.preventDefault();
+    this.button.addEventListener('pointerdown', preventFocusSteal);
+    this.button.addEventListener('mousedown', preventFocusSteal);
+    this.button.addEventListener('click', () => this.activate('click'));
     this.button.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        this.activate();
+        this.activate(`keyboard:${event.key}`);
       }
     });
 
@@ -98,9 +97,24 @@ export class CerberusOverlay {
     this.setError('');
     this.positionNear(options.rect);
     this.host.style.display = 'block';
+    const details = {
+      top: this.host.style.top,
+      left: this.host.style.left,
+      width: Math.round(options.rect.width),
+      height: Math.round(options.rect.height)
+    };
+    const signature = JSON.stringify(details);
+    if (signature !== this.lastShowSignature) {
+      this.lastShowSignature = signature;
+      debugLog('Overlay shown near active editor.', details);
+    }
   }
 
   hide(): void {
+    if (this.host.style.display !== 'none') {
+      debugLog('Overlay hidden.');
+    }
+    this.lastShowSignature = '';
     this.host.style.display = 'none';
     this.onActivate = null;
     this.setBusy(false);
@@ -116,20 +130,32 @@ export class CerberusOverlay {
     this.status.textContent = message;
   }
 
-  private activate(): void {
+  private activate(trigger: string): void {
     if (this.button.disabled) {
+      debugWarn('Overlay activation ignored because button is busy.', { trigger });
       return;
     }
 
+    debugLog('Overlay activation triggered.', { trigger });
     this.onActivate?.();
   }
 
   private positionNear(rect: DOMRect): void {
-    // Position at top-right corner of the editor for better visibility
+    const maxTop = Math.max(VIEWPORT_PADDING, window.innerHeight - BUTTON_HEIGHT - VIEWPORT_PADDING);
+    const maxLeft = Math.max(VIEWPORT_PADDING, window.innerWidth - BUTTON_WIDTH - VIEWPORT_PADDING);
     const topCandidate = rect.top + VIEWPORT_PADDING;
-    const leftCandidate = rect.right - 34 - VIEWPORT_PADDING;
-    const top = Math.min(Math.max(topCandidate, VIEWPORT_PADDING), window.innerHeight - 42);
-    const left = Math.min(Math.max(leftCandidate, VIEWPORT_PADDING), window.innerWidth - 42);
+    const leftCandidate = rect.right - BUTTON_WIDTH - VIEWPORT_PADDING;
+    const bottomCandidate = rect.bottom - BUTTON_HEIGHT - VIEWPORT_PADDING;
+    const fallbackLeft = rect.left + VIEWPORT_PADDING;
+    const top = Math.min(Math.max(topCandidate, VIEWPORT_PADDING), maxTop);
+    const preferredLeft = leftCandidate >= VIEWPORT_PADDING ? leftCandidate : fallbackLeft;
+    const left = Math.min(Math.max(preferredLeft, VIEWPORT_PADDING), maxLeft);
+
+    if (rect.height < BUTTON_HEIGHT + VIEWPORT_PADDING * 2 && bottomCandidate > VIEWPORT_PADDING) {
+      this.host.style.top = `${Math.min(bottomCandidate, maxTop)}px`;
+      this.host.style.left = `${left}px`;
+      return;
+    }
 
     this.host.style.top = `${top}px`;
     this.host.style.left = `${left}px`;

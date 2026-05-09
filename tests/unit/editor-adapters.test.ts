@@ -83,4 +83,27 @@ describe('editor adapters', () => {
     expect(editor.textContent).toBe('Make it better');
     expect(events).toEqual(['input', 'change']);
   });
+
+  it('finds a contenteditable root from a selected text node', () => {
+    const editor = document.createElement('div');
+    editor.className = 'tiptap ProseMirror';
+    editor.setAttribute('contenteditable', 'true');
+    editor.textContent = 'esto es lo que escribo';
+    document.body.append(editor);
+
+    const textNode = editor.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(textNode, 0);
+    range.setEnd(textNode, 4);
+
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    const adapter = createEditorAdapter(textNode);
+
+    expect(adapter?.kind).toBe('contenteditable');
+    expect(adapter?.element).toBe(editor);
+    expect(adapter?.getSelectedText()).toBe('esto');
+  });
 });

@@ -34,10 +34,33 @@ class OverlayDouble {
 
 afterEach(() => {
   document.body.innerHTML = '';
+  document.head.querySelector('#cerberus-proof-of-life-page-marker')?.remove();
+  delete (window as Window & { __CERBERUS_LOADED__?: boolean }).__CERBERUS_LOADED__;
+  document.documentElement.removeAttribute('data-cerberus-loaded');
   vi.restoreAllMocks();
 });
 
 describe('ContentController', () => {
+  it('installs proof-of-life diagnostics immediately on start', () => {
+    const overlay = new OverlayDouble();
+    const controller = new ContentController(overlay as never, vi.fn());
+
+    controller.start();
+
+    const banner = document.getElementById('cerberus-proof-of-life');
+
+    expect(banner).toBeInstanceOf(HTMLDivElement);
+    expect(banner?.textContent).toBe('CERBERUS LOADED');
+    expect((banner as HTMLDivElement).style.position).toBe('fixed');
+    expect((banner as HTMLDivElement).style.top).toBe('16px');
+    expect((banner as HTMLDivElement).style.right).toBe('16px');
+    expect((window as Window & { __CERBERUS_LOADED__?: boolean }).__CERBERUS_LOADED__).toBe(true);
+    expect(document.documentElement.getAttribute('data-cerberus-loaded')).toBe('true');
+    expect(document.getElementById('cerberus-proof-of-life-page-marker')).toBeInstanceOf(HTMLScriptElement);
+
+    controller.stop();
+  });
+
   it('sends selected text and replaces it with transformed response', async () => {
     const textarea = document.createElement('textarea');
     textarea.value = 'please improve this sentence';
@@ -108,5 +131,46 @@ describe('ContentController', () => {
     expect(input.value).toBe('keep original');
     expect(overlay.error).toBe('Configure provider settings first.');
     expect(overlay.busy).toBe(false);
+  });
+
+  it('preserves a contenteditable selection even if overlay interaction clears the live selection', async () => {
+    const editor = document.createElement('div');
+    editor.setAttribute('contenteditable', 'true');
+    editor.textContent = 'rough editable text';
+    document.body.append(editor);
+    editor.focus();
+
+    const textNode = editor.firstChild;
+    expect(textNode).toBeInstanceOf(Text);
+
+    const range = document.createRange();
+    range.setStart(textNode as Text, 0);
+    range.setEnd(textNode as Text, 5);
+
+    Object.defineProperty(range, 'getBoundingClientRect', {
+      configurable: true,
+      value: vi.fn(() => new DOMRect(10, 20, 40, 12))
+    });
+
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    const overlay = new OverlayDouble();
+    const sendMessage = vi.fn<(_: unknown) => Promise<TransformResponse>>().mockResolvedValue({ ok: true, text: 'Polished' });
+    const controller = new ContentController(overlay as never, sendMessage);
+
+    controller.refresh();
+    selection?.removeAllRanges();
+    overlay.activate?.();
+    await Promise.resolve();
+
+    expect(sendMessage).toHaveBeenCalledWith({
+      type: 'TRANSFORM_TEXT',
+      text: 'rough',
+      context: { origin: window.location.origin, fieldKind: 'contenteditable', mode: 'selection' }
+    });
+    expect(editor.textContent).toBe('Polished editable text');
+    expect(overlay.visible).toBe(false);
   });
 });

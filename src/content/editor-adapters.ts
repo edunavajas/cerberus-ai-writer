@@ -6,14 +6,24 @@ export interface SelectionGeometry {
   rect: DOMRect;
 }
 
+export interface ReplaceResult {
+  ok: boolean;
+  reason?: string;
+}
+
+export type EditorSelectionSnapshot =
+  | { kind: 'text-control'; start: number; end: number }
+  | { kind: 'contenteditable'; range: Range };
+
 export interface EditorAdapter {
   readonly element: HTMLElement;
   readonly kind: EditableFieldKind;
-  getSelectedText(): string;
+  captureSelection(): EditorSelectionSnapshot | null;
+  getSelectedText(snapshot?: EditorSelectionSnapshot | null): string;
   getAllText(): string;
   getSelectionGeometry(): SelectionGeometry | null;
-  replaceSelection(nextText: string): void;
-  replaceAll(nextText: string): void;
+  replaceSelection(nextText: string, snapshot?: EditorSelectionSnapshot | null): ReplaceResult;
+  replaceAll(nextText: string): ReplaceResult;
 }
 
 function dispatchEditorEvents(element: HTMLElement): void {
@@ -62,8 +72,13 @@ class TextControlAdapter implements EditorAdapter {
     this.kind = kind;
   }
 
-  getSelectedText(): string {
+  captureSelection(): EditorSelectionSnapshot | null {
     const selection = getTextControlSelection(this.element);
+    return selection ? { kind: 'text-control', ...selection } : null;
+  }
+
+  getSelectedText(snapshot?: EditorSelectionSnapshot | null): string {
+    const selection = snapshot?.kind === 'text-control' ? snapshot : getTextControlSelection(this.element);
     if (!selection) {
       return '';
     }
@@ -79,25 +94,34 @@ class TextControlAdapter implements EditorAdapter {
     return { rect: textControlRect(this.element) };
   }
 
-  replaceSelection(nextText: string): void {
-    const selection = getTextControlSelection(this.element);
+  replaceSelection(nextText: string, snapshot?: EditorSelectionSnapshot | null): ReplaceResult {
+    const selection = snapshot?.kind === 'text-control' ? snapshot : getTextControlSelection(this.element);
     if (!selection) {
-      return;
+      return { ok: false, reason: 'selection-missing' };
     }
 
     this.element.setRangeText(nextText, selection.start, selection.end, 'end');
     dispatchEditorEvents(this.element);
+    return { ok: true };
   }
 
-  replaceAll(nextText: string): void {
+  replaceAll(nextText: string): ReplaceResult {
     this.element.value = nextText;
     dispatchEditorEvents(this.element);
+    return { ok: true };
   }
 }
 
 function contentEditableRoot(target: EventTarget | null): HTMLElement | null {
   if (!(target instanceof HTMLElement)) {
-    return null;
+    const node = target instanceof Node ? target : window.getSelection()?.anchorNode;
+    const parent = node instanceof HTMLElement ? node : node?.parentElement;
+    if (!parent) {
+      return null;
+    }
+
+    const fallbackRoot = parent.closest('[contenteditable="true"], [contenteditable="plaintext-only"]');
+    return fallbackRoot instanceof HTMLElement ? fallbackRoot : null;
   }
 
   const root = target.closest('[contenteditable="true"], [contenteditable="plaintext-only"]');
@@ -117,18 +141,28 @@ function selectionBelongsTo(root: HTMLElement, selection: Selection): boolean {
 class ContentEditableAdapter implements EditorAdapter {
   readonly element: HTMLElement;
   readonly kind = 'contenteditable' as const;
+  private lastRange: Range | null = null;
 
   constructor(element: HTMLElement) {
     this.element = element;
   }
 
-  getSelectedText(): string {
-    const selection = window.getSelection();
-    if (!selection || !selectionBelongsTo(this.element, selection)) {
+  captureSelection(): EditorSelectionSnapshot | null {
+    const range = this.getPreferredRange();
+    if (!range) {
+      return null;
+    }
+
+    return { kind: 'contenteditable', range };
+  }
+
+  getSelectedText(snapshot?: EditorSelectionSnapshot | null): string {
+    const range = snapshot?.kind === 'contenteditable' ? snapshot.range.cloneRange() : this.getPreferredRange();
+    if (!range) {
       return '';
     }
 
-    return selection.toString();
+    return range.toString();
   }
 
   getAllText(): string {
@@ -136,9 +170,12 @@ class ContentEditableAdapter implements EditorAdapter {
   }
 
   getSelectionGeometry(): SelectionGeometry | null {
-    const selection = window.getSelection();
-    if (selection && selectionBelongsTo(this.element, selection)) {
-      const range = selection.getRangeAt(0);
+    const liveRange = this.getLiveRange();
+    if (liveRange) {
+      this.lastRange = liveRange.cloneRange();
+    }
+    const range = liveRange ?? (this.lastRange && this.rangeBelongsToElement(this.lastRange) ? this.lastRange.cloneRange() : null);
+    if (range) {
       const rect = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : this.element.getBoundingClientRect();
       return { rect: rect.width || rect.height ? rect : this.element.getBoundingClientRect() };
     }
@@ -146,28 +183,63 @@ class ContentEditableAdapter implements EditorAdapter {
     return { rect: this.element.getBoundingClientRect() };
   }
 
-  replaceSelection(nextText: string): void {
-    const selection = window.getSelection();
-    if (!selection || !selectionBelongsTo(this.element, selection)) {
-      return;
+  replaceSelection(nextText: string, snapshot?: EditorSelectionSnapshot | null): ReplaceResult {
+    const range = snapshot?.kind === 'contenteditable' ? snapshot.range.cloneRange() : this.getPreferredRange();
+    if (!range) {
+      return { ok: false, reason: 'selection-range-missing' };
     }
 
-    const range = selection.getRangeAt(0);
     range.deleteContents();
     const replacement = document.createTextNode(nextText);
     range.insertNode(replacement);
 
     range.setStartAfter(replacement);
     range.collapse(true);
-    selection.removeAllRanges();
-    selection.addRange(range);
+    this.lastRange = range.cloneRange();
+
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
 
     dispatchEditorEvents(this.element);
+    return { ok: true };
   }
 
-  replaceAll(nextText: string): void {
+  replaceAll(nextText: string): ReplaceResult {
     this.element.innerText = nextText;
+    this.lastRange = null;
     dispatchEditorEvents(this.element);
+    return { ok: true };
+  }
+
+  private getPreferredRange(): Range | null {
+    const liveRange = this.getLiveRange();
+    if (liveRange) {
+      const range = liveRange.cloneRange();
+      this.lastRange = range.cloneRange();
+      return range;
+    }
+
+    if (this.lastRange && this.rangeBelongsToElement(this.lastRange)) {
+      return this.lastRange.cloneRange();
+    }
+
+    return null;
+  }
+
+  private rangeBelongsToElement(range: Range): boolean {
+    return this.element.contains(range.startContainer) && this.element.contains(range.endContainer);
+  }
+
+  private getLiveRange(): Range | null {
+    const selection = window.getSelection();
+    if (!selection || !selectionBelongsTo(this.element, selection)) {
+      return null;
+    }
+
+    return selection.getRangeAt(0);
   }
 }
 
