@@ -11,16 +11,110 @@ import type {
 
 export const SYNC_SETTINGS_KEY = 'cerberus.settings';
 export const LOCAL_TOKEN_KEY = 'cerberus.apiToken';
+export const LOCAL_WRITING_RULES_KEY = 'cerberus.writingRules';
+export const SYNC_QUOTA_BYTES_PER_ITEM = 8_192;
+export const DEFAULT_SITE_VISIBILITY_RULES = ['postiz.com', '*.postiz.com'] as const;
 
 export const DEFAULT_SETTINGS: StoredSyncSettings = {
   providerUrl: '',
   model: 'gpt-4o-mini',
   writingRules: 'Improve clarity, keep the original meaning, and preserve the user\'s language.',
-  timeoutMs: 20_000
+  timeoutMs: 20_000,
+  siteVisibilityRules: [...DEFAULT_SITE_VISIBILITY_RULES]
 };
 
 export const MIN_TIMEOUT_MS = 5_000;
 export const MAX_TIMEOUT_MS = 60_000;
+
+export function resolveWritingRules(value: string | undefined): string {
+  const trimmed = value?.trim();
+  return trimmed?.length ? trimmed : DEFAULT_SETTINGS.writingRules;
+}
+
+function storageItemSizeBytes(key: string, value: unknown): number {
+  return new TextEncoder().encode(`${key}${JSON.stringify(value)}`).length;
+}
+
+export function shouldMirrorWritingRulesToSync(settings: StoredSyncSettings): boolean {
+  return storageItemSizeBytes(SYNC_SETTINGS_KEY, settings) <= SYNC_QUOTA_BYTES_PER_ITEM;
+}
+
+export function normalizeSiteVisibilityRule(value: string): string | null {
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) {
+    return null;
+  }
+
+  let candidate = trimmed;
+  if (trimmed.includes('://')) {
+    try {
+      candidate = new URL(trimmed).hostname.toLowerCase();
+    } catch {
+      return null;
+    }
+  }
+
+  const withoutPath = candidate.split('/')[0]?.replace(/\.+$/, '') ?? '';
+  if (!withoutPath) {
+    return null;
+  }
+
+  if (withoutPath.startsWith('*.')) {
+    const suffix = withoutPath.slice(2);
+    return /^[a-z0-9.-]+$/.test(suffix) ? `*.${suffix}` : null;
+  }
+
+  return /^[a-z0-9.-]+$/.test(withoutPath) ? withoutPath : null;
+}
+
+export function normalizeSiteVisibilityRules(values: readonly string[]): string[] {
+  const normalized = values
+    .map((value) => normalizeSiteVisibilityRule(value))
+    .filter((value): value is string => Boolean(value));
+
+  return [...new Set(normalized)];
+}
+
+export function isSiteVisibleForHostname(hostname: string, rules: readonly string[]): boolean {
+  const normalizedHostname = hostname.trim().toLowerCase();
+  if (!normalizedHostname) {
+    return false;
+  }
+
+  return normalizeSiteVisibilityRules(rules).some((rule) => {
+    if (rule.startsWith('*.')) {
+      const suffix = rule.slice(2);
+      return normalizedHostname.endsWith(`.${suffix}`);
+    }
+
+    return normalizedHostname === rule;
+  });
+}
+
+export function splitStoredSettings(settings: StoredSyncSettings & { apiToken?: string }): {
+  syncSettings: StoredSyncSettings;
+  localSettings: StoredLocalSettings;
+} {
+  const writingRules = settings.writingRules.trim();
+  const syncCandidate: StoredSyncSettings = {
+    providerUrl: normalizeProviderUrl(settings.providerUrl),
+    model: settings.model.trim(),
+    writingRules,
+    timeoutMs: clampTimeoutMs(settings.timeoutMs),
+    siteVisibilityRules: normalizeSiteVisibilityRules(settings.siteVisibilityRules)
+  };
+
+  return {
+    syncSettings: {
+      ...syncCandidate,
+      writingRules: shouldMirrorWritingRulesToSync(syncCandidate) ? writingRules : ''
+    },
+    localSettings: {
+      apiToken: settings.apiToken?.trim() || undefined,
+      writingRules: writingRules || undefined
+    }
+  };
+}
 
 export function normalizeProviderUrl(value: string): string {
   const trimmed = value.trim();
@@ -102,7 +196,9 @@ export function toExtensionSettings(sync: Partial<StoredSyncSettings>, local: St
   const merged: StoredSyncSettings = {
     ...DEFAULT_SETTINGS,
     ...sync,
-    timeoutMs: clampTimeoutMs(sync.timeoutMs ?? DEFAULT_SETTINGS.timeoutMs)
+    writingRules: local.writingRules?.trim() || sync.writingRules || DEFAULT_SETTINGS.writingRules,
+    timeoutMs: clampTimeoutMs(sync.timeoutMs ?? DEFAULT_SETTINGS.timeoutMs),
+    siteVisibilityRules: normalizeSiteVisibilityRules(sync.siteVisibilityRules ?? DEFAULT_SETTINGS.siteVisibilityRules)
   };
 
   return {
@@ -116,8 +212,9 @@ export function toProviderSettings(sync: Partial<StoredSyncSettings>, local: Sto
   return {
     providerUrl: settings.providerUrl,
     model: settings.model,
-    writingRules: settings.writingRules,
+    writingRules: resolveWritingRules(settings.writingRules),
     timeoutMs: settings.timeoutMs,
+    siteVisibilityRules: settings.siteVisibilityRules,
     apiToken: local.apiToken?.trim() ?? ''
   };
 }

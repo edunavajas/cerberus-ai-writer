@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, LOCAL_TOKEN_KEY, SYNC_SETTINGS_KEY } from '../../src/shared/settings';
+import { DEFAULT_SETTINGS, LOCAL_TOKEN_KEY, LOCAL_WRITING_RULES_KEY, SYNC_SETTINGS_KEY } from '../../src/shared/settings';
 import { TRANSFORM_TEXT, type StoredSyncSettings } from '../../src/shared/types';
 
 const syncSettings: StoredSyncSettings = {
@@ -8,13 +8,20 @@ const syncSettings: StoredSyncSettings = {
   model: 'writer-model'
 };
 
-function installChromeMock(syncValue: Partial<StoredSyncSettings> | undefined, token?: string) {
-  const get = (store: Record<string, unknown>) => vi.fn((key: string, callback: (value: Record<string, unknown>) => void) => callback({ [key]: store[key] }));
+function installChromeMock(syncValue: Partial<StoredSyncSettings> | undefined, token?: string, writingRules?: string) {
+  const get = (store: Record<string, unknown>) => vi.fn((key: string | string[], callback: (value: Record<string, unknown>) => void) => {
+    if (Array.isArray(key)) {
+      callback(Object.fromEntries(key.map((entry) => [entry, store[entry]])));
+      return;
+    }
+
+    callback({ [key]: store[key] });
+  });
   vi.stubGlobal('chrome', {
     runtime: { onInstalled: { addListener: vi.fn() }, onMessage: { addListener: vi.fn() } },
     storage: {
       sync: { get: get({ [SYNC_SETTINGS_KEY]: syncValue }) },
-      local: { get: get({ [LOCAL_TOKEN_KEY]: token }) }
+      local: { get: get({ [LOCAL_TOKEN_KEY]: token, [LOCAL_WRITING_RULES_KEY]: writingRules }) }
     },
     permissions: { contains: vi.fn((_: unknown, callback: (allowed: boolean) => void) => callback(true)) }
   });
@@ -39,6 +46,38 @@ describe('service worker handlers', () => {
     const { handleTransform } = await import('../../src/background/service-worker');
 
     await expect(handleTransform({ type: TRANSFORM_TEXT, text: 'draft' })).resolves.toEqual({ ok: true, text: 'clear draft' });
+  });
+
+  it('propagates the configured reusable writing rules into the provider prompt', async () => {
+    installChromeMock({ ...syncSettings, writingRules: 'Keep Markdown bullets and shorten each line.' }, 'secret-token');
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: 'clear draft' } }] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { handleTransform } = await import('../../src/background/service-worker');
+
+    await expect(handleTransform({ type: TRANSFORM_TEXT, text: 'draft' })).resolves.toEqual({ ok: true, text: 'clear draft' });
+
+    const [, requestInit] = fetchMock.mock.calls[0] ?? [];
+    const body = JSON.parse(String(requestInit?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+
+    expect(body.messages[0]?.content).toContain('User writing rules: Keep Markdown bullets and shorten each line.');
+  });
+
+  it('prefers locally stored writing rules when the sync copy is blanked for quota safety', async () => {
+    installChromeMock({ ...syncSettings, writingRules: '' }, 'secret-token', 'Keep every heading in title case.');
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ choices: [{ message: { content: 'clear draft' } }] }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { handleTransform } = await import('../../src/background/service-worker');
+
+    await expect(handleTransform({ type: TRANSFORM_TEXT, text: 'draft' })).resolves.toEqual({ ok: true, text: 'clear draft' });
+
+    const [, requestInit] = fetchMock.mock.calls[0] ?? [];
+    const body = JSON.parse(String(requestInit?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+
+    expect(body.messages[0]?.content).toContain('User writing rules: Keep every heading in title case.');
   });
 
   it('returns permission errors when the provider origin is not allowed', async () => {

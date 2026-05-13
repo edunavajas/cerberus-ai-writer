@@ -3,11 +3,14 @@ import { useEffect, useState } from 'preact/hooks';
 import {
   DEFAULT_SETTINGS,
   LOCAL_TOKEN_KEY,
+  LOCAL_WRITING_RULES_KEY,
   MAX_TIMEOUT_MS,
   MIN_TIMEOUT_MS,
   SYNC_SETTINGS_KEY,
   clampTimeoutMs,
+  normalizeSiteVisibilityRules,
   normalizeProviderUrl,
+  splitStoredSettings,
   toExtensionSettings,
   validateProviderSettings
 } from '../shared/settings';
@@ -19,39 +22,71 @@ interface FormState extends StoredSyncSettings {
 
 const EMPTY_ERRORS: SettingsValidationResult['errors'] = {};
 
-function storageGet<T>(area: chrome.storage.StorageArea, key: string): Promise<T> {
-  return new Promise((resolve) => area.get(key, (value) => resolve(value as T)));
+function storageError(): Error | null {
+  const message = chrome.runtime.lastError?.message;
+  return message ? new Error(message) : null;
+}
+
+function storageGet<T>(area: chrome.storage.StorageArea, keys: string | string[]): Promise<T> {
+  return new Promise((resolve, reject) => area.get(keys, (value) => {
+    const error = storageError();
+    if (error) {
+      reject(error);
+      return;
+    }
+    resolve(value as T);
+  }));
 }
 
 function storageSet(area: chrome.storage.StorageArea, value: Record<string, unknown>): Promise<void> {
-  return new Promise((resolve) => area.set(value, resolve));
+  return new Promise((resolve, reject) => area.set(value, () => {
+    const error = storageError();
+    if (error) {
+      reject(error);
+      return;
+    }
+    resolve();
+  }));
 }
 
-function storageRemove(area: chrome.storage.StorageArea, key: string): Promise<void> {
-  return new Promise((resolve) => area.remove(key, resolve));
+function storageRemove(area: chrome.storage.StorageArea, key: string | string[]): Promise<void> {
+  return new Promise((resolve, reject) => area.remove(key, () => {
+    const error = storageError();
+    if (error) {
+      reject(error);
+      return;
+    }
+    resolve();
+  }));
 }
 
 async function loadSettings(): Promise<FormState> {
   const [syncStore, localStore] = await Promise.all([
     storageGet<Record<typeof SYNC_SETTINGS_KEY, Partial<StoredSyncSettings> | undefined>>(chrome.storage.sync, SYNC_SETTINGS_KEY),
-    storageGet<Record<typeof LOCAL_TOKEN_KEY, string | undefined>>(chrome.storage.local, LOCAL_TOKEN_KEY)
+    storageGet<Record<typeof LOCAL_TOKEN_KEY | typeof LOCAL_WRITING_RULES_KEY, string | undefined>>(chrome.storage.local, [LOCAL_TOKEN_KEY, LOCAL_WRITING_RULES_KEY])
   ]);
-  const extension: ExtensionSettings = toExtensionSettings(syncStore[SYNC_SETTINGS_KEY] ?? DEFAULT_SETTINGS, { apiToken: localStore[LOCAL_TOKEN_KEY] });
+  const extension: ExtensionSettings = toExtensionSettings(syncStore[SYNC_SETTINGS_KEY] ?? DEFAULT_SETTINGS, {
+    apiToken: localStore[LOCAL_TOKEN_KEY],
+    writingRules: localStore[LOCAL_WRITING_RULES_KEY]
+  });
   return { ...extension, apiToken: localStore[LOCAL_TOKEN_KEY] ?? '' };
 }
 
 async function saveSettings(form: FormState): Promise<void> {
-  const syncSettings: StoredSyncSettings = {
-    providerUrl: normalizeProviderUrl(form.providerUrl),
-    model: form.model.trim(),
-    writingRules: form.writingRules.trim(),
-    timeoutMs: clampTimeoutMs(form.timeoutMs)
+  const { syncSettings, localSettings } = splitStoredSettings(form);
+  const localValues = {
+    ...(localSettings.apiToken ? { [LOCAL_TOKEN_KEY]: localSettings.apiToken } : {}),
+    ...(localSettings.writingRules ? { [LOCAL_WRITING_RULES_KEY]: localSettings.writingRules } : {})
   };
+  const localKeysToRemove = [
+    ...(localSettings.apiToken ? [] : [LOCAL_TOKEN_KEY]),
+    ...(localSettings.writingRules ? [] : [LOCAL_WRITING_RULES_KEY])
+  ];
+
   await Promise.all([
     storageSet(chrome.storage.sync, { [SYNC_SETTINGS_KEY]: syncSettings }),
-    form.apiToken.trim()
-      ? storageSet(chrome.storage.local, { [LOCAL_TOKEN_KEY]: form.apiToken.trim() })
-      : storageRemove(chrome.storage.local, LOCAL_TOKEN_KEY)
+    ...(Object.keys(localValues).length ? [storageSet(chrome.storage.local, localValues)] : []),
+    ...(localKeysToRemove.length ? [storageRemove(chrome.storage.local, localKeysToRemove)] : [])
   ]);
 }
 
@@ -84,6 +119,11 @@ function OptionsApp() {
     setErrors(EMPTY_ERRORS);
   };
 
+  const updateSiteVisibilityRules = (value: string) => {
+    setForm((current) => ({ ...current, siteVisibilityRules: normalizeSiteVisibilityRules(value.split(/\r?\n/)) }));
+    setErrors(EMPTY_ERRORS);
+  };
+
   const validate = () => {
     const result = validateProviderSettings({ ...form, providerUrl: form.providerUrl.trim(), model: form.model.trim(), apiToken: form.apiToken.trim() });
     setErrors(result.errors);
@@ -107,6 +147,9 @@ function OptionsApp() {
       setForm((current) => ({ ...current, providerUrl: normalizeProviderUrl(current.providerUrl), timeoutMs: clampTimeoutMs(current.timeoutMs) }));
       setStatus('Settings saved. Your token stays in local extension storage only.');
       return true;
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not save extension storage.');
+      return false;
     } finally {
       setBusy(false);
     }
@@ -123,11 +166,19 @@ function OptionsApp() {
 
   const onReset = async () => {
     setBusy(true);
-    await Promise.all([storageRemove(chrome.storage.sync, SYNC_SETTINGS_KEY), storageRemove(chrome.storage.local, LOCAL_TOKEN_KEY)]);
-    setForm({ ...DEFAULT_SETTINGS, apiToken: '' });
-    setErrors(EMPTY_ERRORS);
-    setStatus('Settings reset to defaults.');
-    setBusy(false);
+    try {
+      await Promise.all([
+        storageRemove(chrome.storage.sync, SYNC_SETTINGS_KEY),
+        storageRemove(chrome.storage.local, [LOCAL_TOKEN_KEY, LOCAL_WRITING_RULES_KEY])
+      ]);
+      setForm({ ...DEFAULT_SETTINGS, apiToken: '' });
+      setErrors(EMPTY_ERRORS);
+      setStatus('Settings reset to defaults.');
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : 'Could not reset extension storage.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -167,6 +218,16 @@ function OptionsApp() {
         Reusable writing rules
         <textarea value={form.writingRules} onInput={(event) => update('writingRules', event.currentTarget.value)} rows={5} />
       </label>
+      <label>
+        Show Cerberus on these websites
+        <textarea
+          value={form.siteVisibilityRules.join('\n')}
+          onInput={(event) => updateSiteVisibilityRules(event.currentTarget.value)}
+          rows={4}
+          placeholder="postiz.com&#10;*.postiz.com"
+        />
+        <small>One hostname per line. Examples: <code>postiz.com</code>, <code>*.postiz.com</code>, <code>localhost</code>.</small>
+      </label>
 
       <div class="actions">
         <button disabled={busy} onClick={onSave}>Save</button>
@@ -187,7 +248,7 @@ const styles = `
   .warning { padding: 14px 18px; margin-bottom: 18px; color: #ffe2a8; }
   label { display: grid; gap: 8px; padding: 16px; margin: 12px 0; font-weight: 700; }
   input, textarea { box-sizing: border-box; width: 100%; border: 1px solid #6f5884; border-radius: 12px; padding: 12px; color: #fff; background: #21162b; font: inherit; }
-  textarea { resize: vertical; } span { color: #ff8f8f; font-weight: 600; } .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+  textarea { resize: vertical; } span { color: #ff8f8f; font-weight: 600; } small { color: #d8c7ef; font-weight: 500; } code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; } .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
   button { border: 0; border-radius: 999px; padding: 12px 18px; background: #ffb86b; color: #21120a; font-weight: 800; cursor: pointer; } button:disabled { opacity: .6; cursor: wait; }
   .status { min-height: 1.5em; color: #d8c7ef; }
 `;

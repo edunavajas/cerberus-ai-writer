@@ -66,8 +66,26 @@ async function configureProvider(context: BrowserContext, extensionId: string): 
   await options.getByLabel('Provider URL').fill(`${origin}/v1`);
   await options.getByLabel('API token').fill('test-token');
   await options.getByLabel('Model').fill('test-model');
+  await options.getByLabel('Show Cerberus on these websites').fill(`postiz.com\n*.postiz.com\n${new URL(origin).hostname}`);
   await options.getByRole('button', { name: 'Save' }).click();
   await expect(options.getByText('Settings saved.')).toBeVisible();
+  await options.close();
+}
+
+async function configureVisibleSiteOnly(context: BrowserContext, extensionId: string): Promise<void> {
+  const options = await context.newPage();
+  await options.goto(`chrome-extension://${extensionId}/src/options/index.html`);
+  await options.evaluate((hostname) => new Promise<void>((resolve) => {
+    chrome.storage.sync.set({
+      'cerberus.settings': {
+        providerUrl: '',
+        model: 'gpt-4o-mini',
+        writingRules: 'Improve clarity, keep the original meaning, and preserve the user\'s language.',
+        timeoutMs: 20000,
+        siteVisibilityRules: ['postiz.com', '*.postiz.com', hostname]
+      }
+    }, () => resolve());
+  }), new URL(origin).hostname);
   await options.close();
 }
 
@@ -90,6 +108,14 @@ async function rewriteSelection(page: Page, selector: string, start: number, end
   }, { start, end });
 
   await expect(page.locator('#cerberus-ai-writer-overlay')).toBeVisible();
+  await expect
+    .poll(() => page.locator('#cerberus-ai-writer-overlay').evaluate((host) => ({
+      label: host.shadowRoot?.querySelector('button')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+      right: (host as HTMLDivElement).style.right,
+      bottom: (host as HTMLDivElement).style.bottom,
+      hasIcon: Boolean(host.shadowRoot?.querySelector('svg.icon'))
+    })))
+    .toEqual({ label: 'Cerberus Rewrite', right: '24px', bottom: '24px', hasIcon: true });
   await page.locator('#cerberus-ai-writer-overlay').evaluate((host) => host.shadowRoot?.querySelector('button')?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
 }
 
@@ -100,10 +126,9 @@ test('loads unpacked extension and rewrites input, textarea, and contenteditable
     const page = await context.newPage();
     await page.goto(origin);
 
-    await expect(page.locator('#cerberus-proof-of-life')).toBeVisible();
-    await expect(page.locator('#cerberus-proof-of-life')).toHaveText('CERBERUS LOADED');
-    await expect(page.locator('html')).toHaveAttribute('data-cerberus-loaded', 'true');
-    await expect.poll(() => page.evaluate(() => (window as Window & { __CERBERUS_LOADED__?: boolean }).__CERBERUS_LOADED__ === true)).toBe(true);
+    await expect(page.locator('#cerberus-proof-of-life')).toHaveCount(0);
+    await expect(page.locator('#cerberus-proof-of-life-page-marker')).toHaveCount(0);
+    await expect.poll(() => page.locator('html').evaluate((element) => element.hasAttribute('data-cerberus-loaded'))).toBe(false);
 
     await rewriteSelection(page, '#input', 0, 5);
     await expect(page.locator('#input')).toHaveValue('Polished by Cerberus input text');
@@ -139,8 +164,9 @@ test('options page saves, tests, and resets provider settings', async () => {
 });
 
 test('keeps text unchanged and shows provider errors', async () => {
-  const { context, userDataDir } = await launchExtension();
+  const { context, extensionId, userDataDir } = await launchExtension();
   try {
+    await configureVisibleSiteOnly(context, extensionId);
     const page = await context.newPage();
     await page.goto(origin);
 

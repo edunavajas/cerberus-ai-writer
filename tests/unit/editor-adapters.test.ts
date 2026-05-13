@@ -84,6 +84,50 @@ describe('editor adapters', () => {
     expect(events).toEqual(['input', 'change']);
   });
 
+  it('uses rich HTML insertion for multiline ProseMirror contenteditable replacements', () => {
+    const editor = document.createElement('div');
+    editor.className = 'tiptap ProseMirror';
+    editor.setAttribute('contenteditable', 'true');
+    editor.textContent = 'rough draft';
+    document.body.append(editor);
+
+    const range = document.createRange();
+    range.selectNodeContents(editor.firstChild as Text);
+
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: execCommand
+    });
+
+    const adapter = createEditorAdapter(editor);
+    const result = adapter?.replaceSelection('Primer párrafo\nsegunda línea\n\n- punto uno\n- punto dos');
+
+    expect(result).toEqual({ ok: true });
+    expect(execCommand).toHaveBeenCalledWith(
+      'insertHTML',
+      false,
+      '<p>Primer párrafo<br>segunda línea</p><p>- punto uno<br>- punto dos</p>'
+    );
+  });
+
+  it('preserves multiline structure when replacing all contenteditable content', () => {
+    const editor = document.createElement('div');
+    editor.setAttribute('contenteditable', 'true');
+    editor.textContent = 'draft';
+    document.body.append(editor);
+
+    const adapter = createEditorAdapter(editor);
+    const result = adapter?.replaceAll('Primer párrafo\nsegunda línea\n\n- punto uno\n- punto dos');
+
+    expect(result).toEqual({ ok: true });
+    expect(editor.innerHTML).toBe('<p>Primer párrafo<br>segunda línea</p><p>- punto uno<br>- punto dos</p>');
+  });
+
   it('finds a contenteditable root from a selected text node', () => {
     const editor = document.createElement('div');
     editor.className = 'tiptap ProseMirror';

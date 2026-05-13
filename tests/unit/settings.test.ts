@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   clampTimeoutMs,
+  DEFAULT_SITE_VISIBILITY_RULES,
   DEFAULT_SETTINGS,
   isAllowedProviderUrl,
+  isSiteVisibleForHostname,
   isTestProviderMessage,
   isTransformTextMessage,
   isHttpsProviderUrl,
+  normalizeSiteVisibilityRules,
   normalizeProviderUrl,
+  resolveWritingRules,
+  shouldMirrorWritingRulesToSync,
+  splitStoredSettings,
   toExtensionSettings,
   toProviderSettings,
   validateProviderSettings,
@@ -46,6 +52,21 @@ describe('settings foundation', () => {
     expect(clampTimeoutMs(15_250)).toBe(15_250);
   });
 
+  it('defaults Cerberus visibility to Postiz hostnames only', () => {
+    expect(DEFAULT_SETTINGS.siteVisibilityRules).toEqual([...DEFAULT_SITE_VISIBILITY_RULES]);
+    expect(isSiteVisibleForHostname('postiz.com', DEFAULT_SETTINGS.siteVisibilityRules)).toBe(true);
+    expect(isSiteVisibleForHostname('app.postiz.com', DEFAULT_SETTINGS.siteVisibilityRules)).toBe(true);
+    expect(isSiteVisibleForHostname('example.com', DEFAULT_SETTINGS.siteVisibilityRules)).toBe(false);
+  });
+
+  it('normalizes site visibility rules from hostnames and URLs', () => {
+    expect(normalizeSiteVisibilityRules([' https://app.postiz.com/editor ', '*.Postiz.com', '', 'postiz.com', 'postiz.com'])).toEqual([
+      'app.postiz.com',
+      '*.postiz.com',
+      'postiz.com'
+    ]);
+  });
+
   it('keeps token presence as a boolean without exposing the token', () => {
     const settings = toExtensionSettings({ providerUrl: 'https://api.example.com/v1' }, { apiToken: 'secret-token' });
 
@@ -65,6 +86,57 @@ describe('settings foundation', () => {
 
     expect(settings.apiToken).toBe('token');
     expect(settings.model).toBe(DEFAULT_SETTINGS.model);
+  });
+
+  it('resolves writing rules from the configured value before building provider settings', () => {
+    const customRules = '  Keep legal tone and preserve bullet points.  ';
+
+    expect(resolveWritingRules(customRules)).toBe('Keep legal tone and preserve bullet points.');
+    expect(toProviderSettings({ providerUrl: 'https://api.example.com/v1', writingRules: customRules }, { apiToken: 'token' }).writingRules).toBe(
+      'Keep legal tone and preserve bullet points.'
+    );
+  });
+
+  it('falls back to the reusable writing rules default when the configured value is blank', () => {
+    expect(resolveWritingRules('   ')).toBe(DEFAULT_SETTINGS.writingRules);
+  });
+
+  it('prefers local writing rules over the sync copy when both exist', () => {
+    const settings = toExtensionSettings(
+      { providerUrl: 'https://api.example.com/v1', writingRules: 'sync rules' },
+      { apiToken: 'secret-token', writingRules: 'local rules' }
+    );
+
+    expect(settings.writingRules).toBe('local rules');
+  });
+
+  it('keeps large writing rules in local storage to avoid sync quota failures', () => {
+    const writingRules = 'Keep every sentence short. '.repeat(500);
+    const { syncSettings, localSettings } = splitStoredSettings({
+      ...DEFAULT_SETTINGS,
+      providerUrl: 'https://api.example.com/v1',
+      writingRules,
+      siteVisibilityRules: [' Postiz.com ', '*.postiz.com', 'postiz.com'],
+      apiToken: 'token'
+    });
+
+    expect(shouldMirrorWritingRulesToSync({ ...syncSettings, writingRules })).toBe(false);
+    expect(syncSettings.writingRules).toBe('');
+    expect(syncSettings.siteVisibilityRules).toEqual(['postiz.com', '*.postiz.com']);
+    expect(localSettings.writingRules).toBe(writingRules.trim());
+  });
+
+  it('mirrors short writing rules into sync storage when they fit', () => {
+    const writingRules = 'Keep bullet lists intact.';
+    const { syncSettings, localSettings } = splitStoredSettings({
+      ...DEFAULT_SETTINGS,
+      providerUrl: 'https://api.example.com/v1',
+      writingRules,
+      apiToken: 'token'
+    });
+
+    expect(syncSettings.writingRules).toBe(writingRules);
+    expect(localSettings.writingRules).toBe(writingRules);
   });
 
   it('validates transform and provider-test message contracts', () => {

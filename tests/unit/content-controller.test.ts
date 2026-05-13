@@ -34,29 +34,19 @@ class OverlayDouble {
 
 afterEach(() => {
   document.body.innerHTML = '';
-  document.head.querySelector('#cerberus-proof-of-life-page-marker')?.remove();
-  delete (window as Window & { __CERBERUS_LOADED__?: boolean }).__CERBERUS_LOADED__;
-  document.documentElement.removeAttribute('data-cerberus-loaded');
   vi.restoreAllMocks();
 });
 
 describe('ContentController', () => {
-  it('installs proof-of-life diagnostics immediately on start', () => {
+  it('starts without installing temporary diagnostics', () => {
     const overlay = new OverlayDouble();
     const controller = new ContentController(overlay as never, vi.fn());
 
     controller.start();
 
-    const banner = document.getElementById('cerberus-proof-of-life');
-
-    expect(banner).toBeInstanceOf(HTMLDivElement);
-    expect(banner?.textContent).toBe('CERBERUS LOADED');
-    expect((banner as HTMLDivElement).style.position).toBe('fixed');
-    expect((banner as HTMLDivElement).style.top).toBe('16px');
-    expect((banner as HTMLDivElement).style.right).toBe('16px');
-    expect((window as Window & { __CERBERUS_LOADED__?: boolean }).__CERBERUS_LOADED__).toBe(true);
-    expect(document.documentElement.getAttribute('data-cerberus-loaded')).toBe('true');
-    expect(document.getElementById('cerberus-proof-of-life-page-marker')).toBeInstanceOf(HTMLScriptElement);
+    expect(document.getElementById('cerberus-proof-of-life')).toBeNull();
+    expect(document.getElementById('cerberus-proof-of-life-page-marker')).toBeNull();
+    expect(document.documentElement.hasAttribute('data-cerberus-loaded')).toBe(false);
 
     controller.stop();
   });
@@ -70,8 +60,10 @@ describe('ContentController', () => {
 
     const overlay = new OverlayDouble();
     const sendMessage = vi.fn<(_: unknown) => Promise<TransformResponse>>().mockResolvedValue({ ok: true, text: 'polish' });
-    const controller = new ContentController(overlay as never, sendMessage);
+    const controller = new ContentController(overlay as never, sendMessage, vi.fn().mockResolvedValue(true));
 
+    controller.start();
+    await Promise.resolve();
     controller.refresh();
     overlay.activate?.();
     await Promise.resolve();
@@ -83,6 +75,8 @@ describe('ContentController', () => {
     });
     expect(textarea.value).toBe('please polish this sentence');
     expect(overlay.visible).toBe(false);
+
+    controller.stop();
   });
 
   it('sends all text when no selection exists and replaces everything', async () => {
@@ -94,8 +88,10 @@ describe('ContentController', () => {
 
     const overlay = new OverlayDouble();
     const sendMessage = vi.fn<(_: unknown) => Promise<TransformResponse>>().mockResolvedValue({ ok: true, text: 'completely rewritten' });
-    const controller = new ContentController(overlay as never, sendMessage);
+    const controller = new ContentController(overlay as never, sendMessage, vi.fn().mockResolvedValue(true));
 
+    controller.start();
+    await Promise.resolve();
     controller.refresh();
     overlay.activate?.();
     await Promise.resolve();
@@ -107,6 +103,8 @@ describe('ContentController', () => {
     });
     expect(input.value).toBe('completely rewritten');
     expect(overlay.visible).toBe(false);
+
+    controller.stop();
   });
 
   it('shows service errors without replacing selected text', async () => {
@@ -122,8 +120,10 @@ describe('ContentController', () => {
       code: 'MISSING_SETTINGS',
       message: 'Configure provider settings first.'
     });
-    const controller = new ContentController(overlay as never, sendMessage);
+    const controller = new ContentController(overlay as never, sendMessage, vi.fn().mockResolvedValue(true));
 
+    controller.start();
+    await Promise.resolve();
     controller.refresh();
     overlay.activate?.();
     await Promise.resolve();
@@ -131,6 +131,8 @@ describe('ContentController', () => {
     expect(input.value).toBe('keep original');
     expect(overlay.error).toBe('Configure provider settings first.');
     expect(overlay.busy).toBe(false);
+
+    controller.stop();
   });
 
   it('preserves a contenteditable selection even if overlay interaction clears the live selection', async () => {
@@ -158,8 +160,10 @@ describe('ContentController', () => {
 
     const overlay = new OverlayDouble();
     const sendMessage = vi.fn<(_: unknown) => Promise<TransformResponse>>().mockResolvedValue({ ok: true, text: 'Polished' });
-    const controller = new ContentController(overlay as never, sendMessage);
+    const controller = new ContentController(overlay as never, sendMessage, vi.fn().mockResolvedValue(true));
 
+    controller.start();
+    await Promise.resolve();
     controller.refresh();
     selection?.removeAllRanges();
     overlay.activate?.();
@@ -172,5 +176,29 @@ describe('ContentController', () => {
     });
     expect(editor.textContent).toBe('Polished editable text');
     expect(overlay.visible).toBe(false);
+
+    controller.stop();
+  });
+
+  it('does not show Cerberus when the current site is not allowed', async () => {
+    const textarea = document.createElement('textarea');
+    textarea.value = 'please improve this sentence';
+    document.body.append(textarea);
+    textarea.focus();
+    textarea.setSelectionRange(0, 6);
+
+    const overlay = new OverlayDouble();
+    const sendMessage = vi.fn<(_: unknown) => Promise<TransformResponse>>();
+    const controller = new ContentController(overlay as never, sendMessage, vi.fn().mockResolvedValue(false));
+
+    controller.start();
+    await Promise.resolve();
+    controller.refresh();
+
+    expect(overlay.visible).toBe(false);
+    expect(overlay.activate).toBeNull();
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    controller.stop();
   });
 });

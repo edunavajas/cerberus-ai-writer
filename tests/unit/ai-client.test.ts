@@ -7,6 +7,7 @@ const settings: ProviderSettings = {
   model: 'writer-model',
   writingRules: 'Make it concise.',
   timeoutMs: 20_000,
+  siteVisibilityRules: ['postiz.com', '*.postiz.com'],
   apiToken: 'secret-token'
 };
 
@@ -27,6 +28,20 @@ describe('ai client', () => {
         headers: expect.objectContaining({ Authorization: 'Bearer secret-token' })
       })
     );
+
+    const [, requestInit] = fetchImpl.mock.calls[0] ?? [];
+    const body = JSON.parse(String(requestInit?.body)) as {
+      messages: Array<{ role: string; content: string }>;
+    };
+
+    expect(body.messages[0]).toEqual({
+      role: 'system',
+      content: [
+        'You are Cerberus AI Writer. Rewrite only the selected text.',
+        'Preserve meaning, language, formatting intent, and do not add commentary.',
+        'User writing rules: Make it concise.'
+      ].join('\n')
+    });
   });
 
   it('normalizes provider errors', async () => {

@@ -1,5 +1,4 @@
 import type { ProviderErrorCode, ProviderSettings, TransformContext } from '../shared/types';
-import { debugError, debugLog } from '../shared/debug';
 
 interface ChatCompletionResponse {
   choices?: Array<{ message?: { content?: unknown }; text?: unknown }>;
@@ -25,7 +24,7 @@ function systemPrompt(rules: string): string {
   return [
     'You are Cerberus AI Writer. Rewrite only the selected text.',
     'Preserve meaning, language, formatting intent, and do not add commentary.',
-    `User writing rules: ${rules.trim() || 'Improve clarity while preserving meaning.'}`
+    `User writing rules: ${rules}`
   ].join('\n');
 }
 
@@ -60,18 +59,8 @@ export async function transformTextWithProvider(
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), settings.timeoutMs);
   const requestUrl = chatCompletionsUrl(settings.providerUrl);
-  const startedAt = Date.now();
 
   try {
-    debugLog('Outbound AI request started.', {
-      url: requestUrl,
-      model: settings.model,
-      timeoutMs: settings.timeoutMs,
-      origin: context?.origin ?? null,
-      fieldKind: context?.fieldKind ?? null,
-      textLength: text.length
-    });
-
     const response = await fetchImpl(requestUrl, {
       method: 'POST',
       headers: {
@@ -92,20 +81,8 @@ export async function transformTextWithProvider(
       signal: controller.signal
     });
 
-    const transformed = await parseProviderResponse(response);
-    debugLog('Outbound AI request completed.', {
-      url: requestUrl,
-      status: response.status,
-      durationMs: Date.now() - startedAt,
-      responseLength: transformed.length
-    });
-    return transformed;
+    return await parseProviderResponse(response);
   } catch (error) {
-    debugError('Outbound AI request failed.', {
-      url: requestUrl,
-      durationMs: Date.now() - startedAt,
-      error: error instanceof Error ? { name: error.name, message: error.message } : String(error)
-    });
     if (error instanceof ProviderRequestError) {
       throw error;
     }

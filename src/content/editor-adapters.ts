@@ -31,6 +31,50 @@ function dispatchEditorEvents(element: HTMLElement): void {
   element.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
+function normalizeEditorNewlines(text: string): string {
+  return text.replace(/\r\n?/g, '\n');
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function multilineTextToRichHtml(text: string): string {
+  return normalizeEditorNewlines(text)
+    .split(/\n{2,}/)
+    .map((paragraph) => paragraph.split('\n').map((line) => escapeHtml(line)).join('<br>'))
+    .map((paragraph) => `<p>${paragraph || '<br>'}</p>`)
+    .join('');
+}
+
+function multilineTextToInlineFragment(text: string): DocumentFragment {
+  const fragment = document.createDocumentFragment();
+  const lines = normalizeEditorNewlines(text).split('\n');
+
+  lines.forEach((line, index) => {
+    if (index > 0) {
+      fragment.append(document.createElement('br'));
+    }
+
+    if (line.length > 0) {
+      fragment.append(document.createTextNode(line));
+    }
+  });
+
+  return fragment;
+}
+
+function multilineTextToBlockFragment(text: string): DocumentFragment {
+  const template = document.createElement('template');
+  template.innerHTML = multilineTextToRichHtml(text);
+  return template.content;
+}
+
 function isVisibleElement(element: HTMLElement): boolean {
   if (element.hidden) {
     return false;
@@ -189,15 +233,34 @@ class ContentEditableAdapter implements EditorAdapter {
       return { ok: false, reason: 'selection-range-missing' };
     }
 
+    const normalizedText = normalizeEditorNewlines(nextText);
+    const selection = window.getSelection();
+    if (selection) {
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+
+    if (normalizedText.includes('\n') && typeof document.execCommand === 'function') {
+      const inserted = document.execCommand('insertHTML', false, multilineTextToRichHtml(normalizedText));
+      if (inserted) {
+        const liveSelection = window.getSelection();
+        this.lastRange = liveSelection?.rangeCount ? liveSelection.getRangeAt(0).cloneRange() : null;
+        dispatchEditorEvents(this.element);
+        return { ok: true };
+      }
+    }
+
     range.deleteContents();
-    const replacement = document.createTextNode(nextText);
+    const replacement = normalizedText.includes('\n')
+      ? multilineTextToInlineFragment(normalizedText)
+      : document.createTextNode(normalizedText);
     range.insertNode(replacement);
 
-    range.setStartAfter(replacement);
+    range.selectNodeContents(this.element);
+    range.collapse(false);
     range.collapse(true);
     this.lastRange = range.cloneRange();
 
-    const selection = window.getSelection();
     if (selection) {
       selection.removeAllRanges();
       selection.addRange(range);
@@ -208,7 +271,13 @@ class ContentEditableAdapter implements EditorAdapter {
   }
 
   replaceAll(nextText: string): ReplaceResult {
-    this.element.innerText = nextText;
+    const normalizedText = normalizeEditorNewlines(nextText);
+    this.element.replaceChildren();
+    if (normalizedText.includes('\n')) {
+      this.element.append(multilineTextToBlockFragment(normalizedText));
+    } else {
+      this.element.innerText = normalizedText;
+    }
     this.lastRange = null;
     dispatchEditorEvents(this.element);
     return { ok: true };

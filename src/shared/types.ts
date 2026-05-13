@@ -36,6 +36,7 @@ export interface ExtensionSettings {
   model: string;
   writingRules: string;
   timeoutMs: number;
+  siteVisibilityRules: string[];
   apiTokenConfigured: boolean;
 }
 
@@ -44,10 +45,12 @@ export interface StoredSyncSettings {
   model: string;
   writingRules: string;
   timeoutMs: number;
+  siteVisibilityRules: string[];
 }
 
 export interface StoredLocalSettings {
   apiToken?: string;
+  writingRules?: string;
 }
 
 export interface ProviderSettings extends StoredSyncSettings {
